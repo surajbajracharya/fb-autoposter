@@ -1,0 +1,19 @@
+{
+  "feed_url": "https://indesignmedia.net/feed/?post_type=blog",
+  "page_id_env": "FB_PAGE_ID_INDESIGNMEDIA",
+  "token_env": "FB_PAGE_TOKEN_INDESIGNMEDIA",
+  "template": "template.png",
+  "template_on_top": true,
+  "canvas": [1080, 1080],
+  "photo_box": [0, 0, 1080, 760],
+  "title_box": [60, 800, 960, 210],
+  "font": "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+  "font_size_max": 64,
+  "font_size_min": 34,
+  "line_spacing": 1.2,
+  "title_color": "#FFFFFF",
+  "title_align": "center",
+  "caption": "{title}",
+  "comment": "Read the full article: {link}",
+  "max_posts_per_run": 3
+}
