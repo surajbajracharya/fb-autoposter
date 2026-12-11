@@ -1,6 +1,6 @@
 # Facebook Autoposter
 
-Every 10 minutes cron-job.org starts the GitHub workflow, which checks each website's feed. For every new article it:
+Every 2 hours cron-job.org starts the GitHub workflow, which checks each website's feed. For every new article it:
 
 1. takes the featured image and title
 2. puts them on your template
@@ -52,7 +52,7 @@ Repo **Settings > Secrets and variables > Actions > New repository secret**. Add
 2. Click **Facebook autopost > Run workflow**.
 3. First run posts **nothing**: it only records the articles already on the site, so old posts are never shared.
    A file `sites/indesignmedia/posted.json` appears in the repo.
-4. From now on, any new article is posted within about 10 minutes.
+4. From now on, any new article is posted within about 2 hours.
 
 To test right away: open `posted.json`, delete the line with your newest article, commit, and run the workflow again.
 
