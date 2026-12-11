@@ -30,6 +30,7 @@ def parse_feed(xml_text):
             "id": _text(item, "guid") or link,
             "title": html.unescape(_text(item, "title")),
             "link": link,
+            "tags": [html.unescape(c.text.strip()) for c in item.findall("category") if c.text and c.text.strip()],
         })
     for entry in root.iter(f"{ATOM}entry"):
         link = ""
@@ -41,8 +42,23 @@ def parse_feed(xml_text):
             "id": _text(entry, f"{ATOM}id") or link,
             "title": html.unescape(_text(entry, f"{ATOM}title")),
             "link": link,
+            "tags": [c.get("term") for c in entry.findall(f"{ATOM}category") if c.get("term")],
         })
     return items
+
+
+def make_hashtags(tags, count, fixed):
+    used = {f.lstrip("#").lower() for f in fixed}
+    out = []
+    for tag in tags:
+        if len(out) >= count:
+            break
+        words = [w for w in re.split(r"[\W_]+", tag) if w]
+        word = "".join(w[0].upper() + w[1:] for w in words)
+        if word and word.lower() not in used:
+            used.add(word.lower())
+            out.append("#" + word)
+    return " ".join(out + list(fixed))
 
 
 # ---------- featured image ----------
@@ -182,8 +198,10 @@ def run(cfg, http_get, fb, state_path):
         if not img_url:
             raise RuntimeError(f"No featured image (og:image) found on {item['link']}")
         image = render_post(cfg, item["title"], http_get(img_url))
-        post_id = fb.post_photo(image, cfg.get("caption", "{title}").format(**item))
-        fb.comment(post_id, cfg.get("comment", "{link}").format(**item))
+        fields = {**item, "hashtags": make_hashtags(item.get("tags", []), cfg.get("hashtag_count", 3),
+                                                    cfg.get("fixed_hashtags", []))}
+        post_id = fb.post_photo(image, cfg.get("caption", "{title}").format(**fields))
+        fb.comment(post_id, cfg.get("comment", "{link}").format(**fields))
         seen.add(item["id"])
         _save_state(state_path, seen)
         print(f"Posted: {item['title']} -> {post_id}")

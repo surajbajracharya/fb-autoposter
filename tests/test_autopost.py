@@ -68,7 +68,31 @@ def test_parse_feed_handles_atom():
     <entry><title>A</title><id>tag:a</id><link rel="alternate" href="https://site.test/a"/></entry>
     </feed>"""
     items = autopost.parse_feed(atom)
-    assert items == [{"id": "tag:a", "title": "A", "link": "https://site.test/a"}]
+    assert items == [{"id": "tag:a", "title": "A", "link": "https://site.test/a", "tags": []}]
+
+
+def test_parse_feed_reads_categories_as_tags():
+    rss = """<rss><channel><item><title>T</title><link>https://site.test/t</link>
+    <category><![CDATA[AI Prototyping]]></category><category><![CDATA[Desktop Apps]]></category>
+    </item></channel></rss>"""
+    assert autopost.parse_feed(rss)[0]["tags"] == ["AI Prototyping", "Desktop Apps"]
+
+
+# ---------- hashtags ----------
+
+def test_make_hashtags_first_n_tags_plus_fixed():
+    tags = ["AI Prototyping", "Artificial Intelligence (AI)", "no-code", "MVP"]
+    assert autopost.make_hashtags(tags, 3, ["#indesignmedia"]) == \
+        "#AIPrototyping #ArtificialIntelligenceAI #NoCode #indesignmedia"
+
+
+def test_make_hashtags_skips_duplicates_and_empty():
+    tags = ["AI", "ai", "!!!", "Indesignmedia", "CSS"]
+    assert autopost.make_hashtags(tags, 3, ["#indesignmedia"]) == "#AI #CSS #indesignmedia"
+
+
+def test_make_hashtags_no_tags():
+    assert autopost.make_hashtags([], 3, ["#indesignmedia"]) == "#indesignmedia"
 
 
 # ---------- featured image ----------
@@ -276,6 +300,19 @@ def test_relative_paths_resolve_from_site_folder(tmp_path):
 def _write(path, data):
     path.write_text(json.dumps(data))
     return path
+
+
+def test_caption_uses_title_and_hashtags(tmp_path):
+    cfg = make_cfg(tmp_path)
+    cfg["caption"] = "{title}\n\nFixed text\n\n{hashtags}"
+    cfg["hashtag_count"] = 2
+    cfg["fixed_hashtags"] = ["#indesignmedia"]
+    rss = RSS.replace("<guid>g3</guid>", "<guid>g3</guid><category>Web Design</category><category>SEO</category>")
+    state = tmp_path / "posted.json"
+    state.write_text(json.dumps(["g2", "https://site.test/oldest"]))
+    fb = FakeFB()
+    autopost.run(cfg, fake_get(rss), fb, str(state))
+    assert fb.posts == ["Newest & best\n\nFixed text\n\n#WebDesign #SEO #indesignmedia"]
 
 
 def test_max_posts_per_run(tmp_path):
