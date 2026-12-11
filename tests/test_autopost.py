@@ -407,6 +407,57 @@ def test_instagram_failure_keeps_facebook_post_done_and_reports(tmp_path):
     assert set(json.loads(state.read_text())) == {"g3", "g2", "https://site.test/oldest"}
 
 
+def _read_log(path):
+    import csv
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.reader(f))
+
+
+def test_log_rows_in_nepal_time_with_status(tmp_path, monkeypatch):
+    import datetime as dt
+    monkeypatch.setattr(autopost, "_utcnow", lambda: dt.datetime(2026, 12, 11, 9, 18, tzinfo=dt.timezone.utc))
+    cfg = make_cfg(tmp_path)
+    cfg["log_file"] = "log.csv"
+    cfg["instagram"] = True
+    state = tmp_path / "posted.json"
+    state.write_text(json.dumps(["https://site.test/oldest"]))
+    log = tmp_path / "log.csv"
+    fb = FakeFB()
+    autopost.run(cfg, fake_get(RSS), fb, str(state), log_path=str(log))
+    rows = _read_log(log)
+    assert rows[0] == ["Date", "Time (Nepal)", "Title", "Article URL", "Facebook Post", "Instagram"]
+    assert rows[1] == ["2026-12-11", "15:03", "Middle", "https://site.test/middle",
+                       "https://www.facebook.com/post-1", "Posted"]
+    assert rows[2][2] == "Newest & best"
+    assert len(rows) == 3
+
+
+def test_log_appends_without_repeating_header_and_marks_ig_failure(tmp_path):
+    cfg = make_cfg(tmp_path)
+    cfg["instagram"] = True
+    state = tmp_path / "posted.json"
+    log = tmp_path / "log.csv"
+    log.write_text("Date,Time (Nepal),Title,Article URL,Facebook Post,Instagram\n2026-12-01,10:00,Old,u,f,Off\n",
+                   encoding="utf-8")
+    state.write_text(json.dumps(["g2", "https://site.test/oldest"]))
+    fb = FakeFB()
+    fb.ig_fail = True
+    with pytest.raises(RuntimeError):
+        autopost.run(cfg, fake_get(RSS), fb, str(state), log_path=str(log))
+    rows = _read_log(log)
+    assert [r[2] for r in rows] == ["Title", "Old", "Newest & best"]
+    assert rows[2][5] == "Failed"
+
+
+def test_log_instagram_off(tmp_path):
+    cfg = make_cfg(tmp_path)
+    state = tmp_path / "posted.json"
+    log = tmp_path / "log.csv"
+    state.write_text(json.dumps(["g2", "https://site.test/oldest"]))
+    autopost.run(cfg, fake_get(RSS), FakeFB(), str(state), log_path=str(log))
+    assert _read_log(log)[1][5] == "Off"
+
+
 def test_max_posts_per_run(tmp_path):
     cfg = make_cfg(tmp_path)
     cfg["max_posts_per_run"] = 1

@@ -1,4 +1,6 @@
 """Watch each site's RSS feed, render new posts onto a template, post to Facebook, comment the link."""
+import csv
+import datetime
 import html
 import io
 import json
@@ -210,7 +212,26 @@ def _save_state(path, ids):
         json.dump(sorted(ids), f, indent=1)
 
 
-def run(cfg, http_get, fb, state_path):
+LOG_HEADER = ["Date", "Time (Nepal)", "Title", "Article URL", "Facebook Post", "Instagram"]
+NEPAL = datetime.timezone(datetime.timedelta(hours=5, minutes=45))
+
+
+def _utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _log_post(path, item, post_id, ig_status):
+    new_file = not os.path.exists(path) or os.path.getsize(path) == 0
+    now = _utcnow().astimezone(NEPAL)
+    with open(path, "a", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        if new_file:
+            w.writerow(LOG_HEADER)
+        w.writerow([now.strftime("%Y-%m-%d"), now.strftime("%H:%M"), item["title"], item["link"],
+                    f"https://www.facebook.com/{post_id}", ig_status])
+
+
+def run(cfg, http_get, fb, state_path, log_path=None):
     items = parse_feed(http_get(cfg["feed_url"]).decode("utf-8", "replace"))
     seen = _load_state(state_path)
     if seen is None:
@@ -234,12 +255,17 @@ def run(cfg, http_get, fb, state_path):
         seen.add(item["id"])
         _save_state(state_path, seen)
         print(f"Posted: {item['title']} -> {post_id}")
+        ig_status = "Off"
         if cfg.get("instagram"):
             try:
                 fb.post_instagram(photo_id, caption)
+                ig_status = "Posted"
                 print("  Instagram: posted")
             except Exception as e:
+                ig_status = "Failed"
                 ig_errors.append(f"{item['title']}: {e}")
+        if log_path:
+            _log_post(log_path, item, post_id, ig_status)
     if ig_errors:
         raise RuntimeError("Instagram failed for: " + "; ".join(ig_errors))
     return len(new)
@@ -265,7 +291,8 @@ def run_all(sites_dir, http_get, make_fb):
         try:
             cfg = load_config(cfg_path)
             fb = make_fb(os.environ[cfg["page_id_env"]], os.environ[cfg["token_env"]])
-            run(cfg, http_get, fb, os.path.join(sites_dir, name, "posted.json"))
+            log = os.path.join(sites_dir, name, cfg["log_file"]) if cfg.get("log_file") else None
+            run(cfg, http_get, fb, os.path.join(sites_dir, name, "posted.json"), log_path=log)
         except Exception as e:
             print(f"FAILED {name}: {e}", file=sys.stderr)
             failures.append(name)

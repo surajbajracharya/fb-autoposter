@@ -33,5 +33,6 @@
   "fixed_hashtags": [
     "#indesignmedia"
   ],
-  "instagram": true
+  "instagram": true,
+  "log_file": "log.csv"
 }
