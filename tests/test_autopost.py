@@ -176,15 +176,31 @@ class FakeSession:
         self.calls.append({"url": url, "data": data, "files": files})
         if url.endswith("/photos"):
             return FakeResp({"id": "photo1", "post_id": "page_post1"})
+        if url.endswith("/media"):
+            return FakeResp({"id": "container1"})
+        if url.endswith("/media_publish"):
+            return FakeResp({"id": "igmedia1"})
         return FakeResp({"id": "comment1"})
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append({"url": url, "params": params})
+        if url.endswith("/photo1"):
+            return FakeResp({"images": [{"width": 600, "source": "https://cdn.test/small.jpg"},
+                                        {"width": 1200, "source": "https://cdn.test/big.jpg"}]})
+        if url.endswith("/123"):
+            return FakeResp({"instagram_business_account": {"id": "ig9"}, "id": "123"})
+        if url.endswith("/container1"):
+            self.polls = getattr(self, "polls", 0) + 1
+            return FakeResp({"status_code": "IN_PROGRESS" if self.polls < 2 else "FINISHED"})
+        return FakeResp({}, 404)
 
 
 def test_facebook_post_photo_and_comment():
     s = FakeSession()
     fb = autopost.Facebook("123", "TOKEN", session=s, version="v23.0")
-    post_id = fb.post_photo(b"img", "Caption")
+    post_id, photo_id = fb.post_photo(b"img", "Caption")
     fb.comment(post_id, "https://site.test/a")
-    assert post_id == "page_post1"
+    assert (post_id, photo_id) == ("page_post1", "photo1")
     assert s.calls[0]["url"] == "https://graph.facebook.com/v23.0/123/photos"
     assert s.calls[0]["data"] == {"caption": "Caption", "access_token": "TOKEN"}
     assert s.calls[0]["files"]["source"][1] == b"img"
@@ -202,18 +218,62 @@ def test_facebook_error_raises():
         fb.post_photo(b"img", "c")
 
 
+def test_instagram_publish_uses_largest_fb_image_and_waits_for_container():
+    s = FakeSession()
+    waits = []
+    fb = autopost.Facebook("123", "TOKEN", session=s, version="v27.0")
+    media_id = fb.post_instagram("photo1", "Caption #tag", wait=waits.append)
+    assert media_id == "igmedia1"
+    create = next(c for c in s.calls if c["url"].endswith("/ig9/media"))
+    assert create["data"] == {"image_url": "https://cdn.test/big.jpg", "caption": "Caption #tag",
+                              "access_token": "TOKEN"}
+    publish = next(c for c in s.calls if c["url"].endswith("/ig9/media_publish"))
+    assert publish["data"]["creation_id"] == "container1"
+    assert len(waits) == 1
+
+
+def test_instagram_without_linked_account_raises():
+    class NoIG(FakeSession):
+        def get(self, url, params=None, timeout=None):
+            if url.endswith("/123"):
+                return FakeResp({"id": "123"})
+            return super().get(url, params, timeout)
+
+    fb = autopost.Facebook("123", "TOKEN", session=NoIG())
+    with pytest.raises(RuntimeError, match="Instagram"):
+        fb.post_instagram("photo1", "c", wait=lambda s: None)
+
+
+def test_instagram_container_error_raises():
+    class Err(FakeSession):
+        def get(self, url, params=None, timeout=None):
+            if url.endswith("/container1"):
+                return FakeResp({"status_code": "ERROR"})
+            return super().get(url, params, timeout)
+
+    fb = autopost.Facebook("123", "TOKEN", session=Err())
+    with pytest.raises(RuntimeError, match="ERROR"):
+        fb.post_instagram("photo1", "c", wait=lambda s: None)
+
+
 # ---------- full run ----------
 
 class FakeFB:
     def __init__(self, fail_on=None):
-        self.posts, self.comments = [], []
+        self.posts, self.comments, self.ig = [], [], []
         self.fail_on = fail_on
+        self.ig_fail = False
 
     def post_photo(self, image, caption):
         if caption == self.fail_on:
             raise RuntimeError("boom")
         self.posts.append(caption)
-        return f"post-{len(self.posts)}"
+        return f"post-{len(self.posts)}", f"photo-{len(self.posts)}"
+
+    def post_instagram(self, photo_id, caption):
+        if self.ig_fail:
+            raise RuntimeError("ig down")
+        self.ig.append((photo_id, caption))
 
     def comment(self, post_id, message):
         self.comments.append((post_id, message))
@@ -313,6 +373,38 @@ def test_caption_uses_title_and_hashtags(tmp_path):
     fb = FakeFB()
     autopost.run(cfg, fake_get(rss), fb, str(state))
     assert fb.posts == ["Newest & best\n\nFixed text\n\n#WebDesign #SEO #indesignmedia"]
+
+
+def test_instagram_posted_when_enabled(tmp_path):
+    cfg = make_cfg(tmp_path)
+    cfg["instagram"] = True
+    state = tmp_path / "posted.json"
+    state.write_text(json.dumps(["g2", "https://site.test/oldest"]))
+    fb = FakeFB()
+    autopost.run(cfg, fake_get(RSS), fb, str(state))
+    assert fb.ig == [("photo-1", "Newest & best")]
+
+
+def test_instagram_not_posted_when_disabled(tmp_path):
+    cfg = make_cfg(tmp_path)
+    state = tmp_path / "posted.json"
+    state.write_text(json.dumps(["g2", "https://site.test/oldest"]))
+    fb = FakeFB()
+    autopost.run(cfg, fake_get(RSS), fb, str(state))
+    assert fb.ig == []
+
+
+def test_instagram_failure_keeps_facebook_post_done_and_reports(tmp_path):
+    cfg = make_cfg(tmp_path)
+    cfg["instagram"] = True
+    state = tmp_path / "posted.json"
+    state.write_text(json.dumps(["https://site.test/oldest"]))
+    fb = FakeFB()
+    fb.ig_fail = True
+    with pytest.raises(RuntimeError, match="Instagram"):
+        autopost.run(cfg, fake_get(RSS), fb, str(state))
+    assert fb.posts == ["Middle", "Newest & best"]
+    assert set(json.loads(state.read_text())) == {"g3", "g2", "https://site.test/oldest"}
 
 
 def test_max_posts_per_run(tmp_path):

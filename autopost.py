@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 import requests
@@ -160,13 +161,39 @@ class Facebook:
             raise RuntimeError(f"Facebook error on {path}: {resp.text}")
         return resp.json()
 
+    def _get(self, path, params):
+        resp = self.session.get(f"{self.base}/{path}", params={**params, "access_token": self.token},
+                                timeout=60)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Facebook error on {path}: {resp.text}")
+        return resp.json()
+
     def post_photo(self, image_bytes, caption):
         res = self._post(f"{self.page_id}/photos", {"caption": caption},
                          files={"source": ("post.jpg", image_bytes, "image/jpeg")})
-        return res.get("post_id") or res["id"]
+        return res.get("post_id") or res["id"], res["id"]
 
     def comment(self, post_id, message):
         return self._post(f"{post_id}/comments", {"message": message})
+
+    def post_instagram(self, photo_id, caption, wait=time.sleep):
+        ig = self._get(self.page_id, {"fields": "instagram_business_account"}).get("instagram_business_account")
+        if not ig:
+            raise RuntimeError("No Instagram business account is linked to this Facebook Page")
+        images = self._get(photo_id, {"fields": "images"})["images"]
+        image_url = max(images, key=lambda i: i.get("width", 0))["source"]
+
+        container = self._post(f"{ig['id']}/media", {"image_url": image_url, "caption": caption})["id"]
+        for _ in range(20):
+            status = self._get(container, {"fields": "status_code"}).get("status_code")
+            if status == "FINISHED":
+                break
+            if status in ("ERROR", "EXPIRED"):
+                raise RuntimeError(f"Instagram media container {status}")
+            wait(3)
+        else:
+            raise RuntimeError("Instagram media container not ready after 60s")
+        return self._post(f"{ig['id']}/media_publish", {"creation_id": container})["id"]
 
 
 # ---------- state / run ----------
@@ -192,6 +219,7 @@ def run(cfg, http_get, fb, state_path):
         return 0
 
     new = [i for i in reversed(items) if i["id"] not in seen][: cfg.get("max_posts_per_run", 3)]
+    ig_errors = []
     for item in new:
         page = http_get(item["link"]).decode("utf-8", "replace")
         img_url = find_og_image(page)
@@ -200,11 +228,20 @@ def run(cfg, http_get, fb, state_path):
         image = render_post(cfg, item["title"], http_get(img_url))
         fields = {**item, "hashtags": make_hashtags(item.get("tags", []), cfg.get("hashtag_count", 3),
                                                     cfg.get("fixed_hashtags", []))}
-        post_id = fb.post_photo(image, cfg.get("caption", "{title}").format(**fields))
+        caption = cfg.get("caption", "{title}").format(**fields)
+        post_id, photo_id = fb.post_photo(image, caption)
         fb.comment(post_id, cfg.get("comment", "{link}").format(**fields))
         seen.add(item["id"])
         _save_state(state_path, seen)
         print(f"Posted: {item['title']} -> {post_id}")
+        if cfg.get("instagram"):
+            try:
+                fb.post_instagram(photo_id, caption)
+                print("  Instagram: posted")
+            except Exception as e:
+                ig_errors.append(f"{item['title']}: {e}")
+    if ig_errors:
+        raise RuntimeError("Instagram failed for: " + "; ".join(ig_errors))
     return len(new)
 
 
