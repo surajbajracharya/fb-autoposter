@@ -4,13 +4,26 @@
   "token_env": "FB_PAGE_TOKEN_INDESIGNMEDIA",
   "template": "template.png",
   "template_on_top": true,
-  "canvas": [1080, 1080],
-  "photo_box": [0, 0, 1080, 760],
-  "title_box": [60, 800, 960, 210],
-  "font": "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-  "font_size_max": 64,
+  "canvas": [
+    1200,
+    1200
+  ],
+  "photo_box": [
+    0,
+    0,
+    1200,
+    882
+  ],
+  "title_box": [
+    60,
+    888,
+    1080,
+    124
+  ],
+  "font": "../../fonts/Roboto-Bold.ttf",
+  "font_size_max": 56,
   "font_size_min": 34,
-  "line_spacing": 1.2,
+  "line_spacing": 1.15,
   "title_color": "#FFFFFF",
   "title_align": "center",
   "caption": "{title}",
